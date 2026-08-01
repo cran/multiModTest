@@ -1,7 +1,9 @@
-## ERE Estimation and confidence intervals
+## ERE / H_m Estimation and confidence intervals
 #' @import stats
+#' @importFrom survival coxph
 mod_est <- function(X, y, var_id, Mbeta, family,
-                    conf.level = 0.95, CI.type = c("two.sided","one.sided")){
+                    conf.level = 0.95, CI.type = c("two.sided","one.sided"),
+                    CI = TRUE){
   n = nrow(X)
   # xname = paste("x",var_id, sep = ".")
   if(length(var_id)==0){
@@ -37,22 +39,52 @@ mod_est <- function(X, y, var_id, Mbeta, family,
     }
     Th = -(fit_full$deviance - fit_reduced$deviance) / (2*n)
   }
-  # if(family == 'cox'){
-  #
-  # }
+  if(family == 'cox'){
+    ## y is a 'Surv' object; Th is the per-observation gain in the Cox partial
+    ## log-likelihood contributed by the modality-specific features.
+    fit_full = coxph(y ~ as.matrix(xf))
+    if(length(var_id[var_id %in% Mbeta])==0){
+      ## reduced model has no covariates: use the null partial log-likelihood
+      ll_reduced = fit_full$loglik[1]
+    }else{
+      fit_reduced = coxph(y ~ as.matrix(xr))
+      ll_reduced = as.numeric(logLik(fit_reduced))
+    }
+    Th = (as.numeric(logLik(fit_full)) - ll_reduced) / n
+  }
 
   # Calculating Confidence Interval
+  if(!isTRUE(CI)){
+    return(list(num.nonzeros=num.nonzeros,Th=Th,CI=c(NA,NA)))
+  }
   if(n*Th < 0.0001){
     return(list(num.nonzeros=num.nonzeros,Th=Th,CI=c(NA,NA)))
   }
 
-  if(CI.type == "two.sided"){
-    CI = unlist(conf.limits.nc.chisq(Chi.Square=2*n*Th, conf.level=.95, df=num.nonzeros) [c(1,3)])/(2*n)
-  }
-  else if(CI.type == "one.sided"){
-    CI_L = unlist(conf.limits.nc.chisq(Chi.Square=2*n*Th, alpha.lower=0.05, alpha.upper=0,
-                                       conf.level=NULL, df=num.nonzeros)[2])/(2*n)
-    CI = c(CI_L,Inf)
+  if(family == 'cox'){
+    ## Cox partial-likelihood ratio: noncentrality = n * Th, scale = n
+    if(CI.type == "two.sided"){
+      CI = unlist(conf.limits.nc.chisq(Chi.Square=2*n*Th, conf.level=conf.level,
+                                       df=num.nonzeros)[c(1,3)])/(2*n)
+    }
+    else if(CI.type == "one.sided"){
+      CI_L = unlist(conf.limits.nc.chisq(Chi.Square=2*n*Th, alpha.lower=1-conf.level,
+                                         alpha.upper=0, conf.level=NULL,
+                                         df=num.nonzeros)[2])/(2*n)
+      CI = c(CI_L,Inf)
+    }
+  }else{
+    ## Gaussian / Binomial deviance ratio: noncentrality = 2 * n * Th, scale = 2 * n
+    if(CI.type == "two.sided"){
+      CI = unlist(conf.limits.nc.chisq(Chi.Square=2*n*Th, conf.level=conf.level,
+                                       df=num.nonzeros)[c(1,3)])/(2*n)
+    }
+    else if(CI.type == "one.sided"){
+      CI_L = unlist(conf.limits.nc.chisq(Chi.Square=2*n*Th,
+                                         alpha.lower=1-conf.level, alpha.upper=0,
+                                         conf.level=NULL, df=num.nonzeros)[2])/(2*n)
+      CI = c(CI_L,Inf)
+    }
   }
 
   return(list(num.nonzeros=num.nonzeros,Th=Th,CI=CI))
